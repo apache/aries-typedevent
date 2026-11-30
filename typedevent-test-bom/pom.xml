@@ -18,6 +18,9 @@
     </parent>
     <artifactId>typedevent-test-bom</artifactId>
     <packaging>pom</packaging>
+    <properties>
+        <org.osgi.test.junit5.version>1.4.0</org.osgi.test.junit5.version>
+    </properties>
     <dependencyManagement>
         <dependencies>
             <dependency>
@@ -42,13 +45,13 @@
             <dependency>
                 <groupId>org.osgi</groupId>
                 <artifactId>org.osgi.test.junit5</artifactId>
-                <version>1.2.1</version>
+                <version>${org.osgi.test.junit5.version}</version>
                 <scope>test</scope>
             </dependency>
             <dependency>
                 <groupId>org.osgi</groupId>
                 <artifactId>org.osgi.test.junit5.cm</artifactId>
-                <version>1.4.0</version>
+                <version>${org.osgi.test.junit5.version}</version>
                 <scope>test</scope>
             </dependency>
             <dependency>
