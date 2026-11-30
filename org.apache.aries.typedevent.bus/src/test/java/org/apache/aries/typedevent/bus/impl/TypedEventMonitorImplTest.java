@@ -126,6 +126,23 @@ public class TypedEventMonitorImplTest {
     			() -> checkRangeConfiguration(TOPIC_PATTERN_SINGLE, TOPIC, RangePolicy.range(1,Integer.MAX_VALUE)));
     }
 
+    /**
+     * Tests that widening a wildcard history policy, which discards the restricted
+     * histories of the topics it covers, does not fail while doing so
+     * 
+     * @throws InterruptedException
+     */
+    @Test
+    public void testWildcardReconfigurationDiscardsRestrictedHistories() throws InterruptedException {
+        monitorImpl.configureHistoryStorage("*", RangePolicy.atMost(1));
+
+        monitorImpl.event("a/b", Collections.<String, Object>singletonMap("key", "1"));
+        monitorImpl.event("c/d", Collections.<String, Object>singletonMap("key", "2"));
+
+        monitorImpl.configureHistoryStorage("*", RangePolicy.unlimited());
+        assertEquals(RangePolicy.unlimited(), monitorImpl.getConfiguredHistoryStorage("*"));
+    }
+
     @Test
     public void testTooBig() {
     	int total = monitorImpl.getMaximumEventStorage();
