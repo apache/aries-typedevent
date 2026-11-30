@@ -367,14 +367,17 @@ public class TypedEventMonitorImpl implements TypedEventMonitor {
 					Consumer<String> action = (min > 0 || max < historySize) ?
 							s -> updateRestrictedHistory(s, min, max) :
 							topicsWithRestrictedHistories::remove;
+					// The action may remove from the map, so collect the topics first
+					List<String> affected = new ArrayList<>();
 					for(Entry<String, TopicHistory> e : topicsWithRestrictedHistories.entrySet()) {
 						if(key.matchesTopic(e.getKey())) {
 							RangePolicy effectivePolicy = getEffectiveHistoryStorage(e.getKey());
 							if(!e.getValue().policyMatches(effectivePolicy)) {
-								action.accept(e.getKey());
+								affected.add(e.getKey());
 							}
 						}
 					}
+					affected.forEach(action);
 				}
 			} else if(min > 0 || max < historySize){
 				updateRestrictedHistory(topicFilter, min, max);
