@@ -18,12 +18,15 @@
 package org.apache.aries.typedevent.bus.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import java.lang.reflect.Field;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -31,6 +34,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.ReadWriteLock;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -180,6 +184,54 @@ public class TypedEventMonitorImplTest {
             executor.shutdownNow();
         }
         assertNull(monitorImpl.getConfiguredHistoryStorage(TOPIC));
+    }
+
+    private List<String> historyTopics() {
+        return monitorImpl.copyOfHistory(st -> st.map(me -> me.topic).collect(Collectors.toList()));
+    }
+
+    /**
+     * An event that was retained because of a topic's history configuration must be
+     * evicted like any other once that configuration is removed
+     */
+    @Test
+    public void testRemovingExactHistoryConfigurationReleasesRetainedEvents() throws Exception {
+        monitorImpl.configureHistoryStorage(TOPIC, RangePolicy.exact(1));
+        monitorImpl.event(TOPIC, new HashMap<>());
+
+        monitorImpl.removeHistoryStorage(TOPIC);
+        assertNull(monitorImpl.getConfiguredHistoryStorage(TOPIC));
+
+        int max = monitorImpl.getMaximumEventStorage();
+        for (int i = 0; i < max + 10; i++) {
+            monitorImpl.event("other/topic", new HashMap<>());
+        }
+
+        List<String> topics = historyTopics();
+        assertEquals(max, topics.size());
+        assertFalse(topics.contains(TOPIC), "The event for the unconfigured topic is older than the whole history");
+    }
+
+    @Test
+    public void testRemovingWildcardHistoryConfigurationReleasesRetainedEvents() throws Exception {
+        monitorImpl.configureHistoryStorage(TOPIC_PATTERN_MULTI, RangePolicy.atMost(1));
+        monitorImpl.event(TOPIC, new HashMap<>());
+        monitorImpl.event(TOPIC, new HashMap<>());
+        assertEquals(1, historyTopics().stream().filter(TOPIC::equals).count());
+
+        monitorImpl.removeHistoryStorage(TOPIC_PATTERN_MULTI);
+
+        // The default policy for every topic applies again
+        for (int i = 0; i < 3; i++) {
+            monitorImpl.event(TOPIC, new HashMap<>());
+        }
+        assertEquals(4, historyTopics().stream().filter(TOPIC::equals).count());
+
+        int max = monitorImpl.getMaximumEventStorage();
+        for (int i = 0; i < max; i++) {
+            monitorImpl.event("other/topic", new HashMap<>());
+        }
+        assertFalse(historyTopics().contains(TOPIC));
     }
 
     @Test

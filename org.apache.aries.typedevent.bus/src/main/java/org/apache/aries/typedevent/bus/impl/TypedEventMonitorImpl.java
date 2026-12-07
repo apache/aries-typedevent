@@ -405,9 +405,33 @@ public class TypedEventMonitorImpl implements TypedEventMonitor {
 		EventSelector selector = new EventSelector(topicFilter, null);
 		lock.writeLock().lock();
 		try {
-			historyConfiguration.remove(selector);
+			if(historyConfiguration.remove(selector) != null) {
+				// The effective policy of the matching topics has changed, so their
+				// restricted histories must follow it, as when a policy is configured
+				List<String> affected = new ArrayList<>();
+				for(String topic : topicsWithRestrictedHistories.keySet()) {
+					if(selector.matchesTopic(topic)) {
+						affected.add(topic);
+					}
+				}
+				affected.forEach(this::applyEffectivePolicyToRestrictedHistory);
+			}
 		} finally {
 			lock.writeLock().unlock();
+		}
+	}
+
+	/**
+	 * Must be called while holding the write lock
+	 */
+	private void applyEffectivePolicyToRestrictedHistory(String topic) {
+		RangePolicy policy = doGetEffectiveHistoryStorage(topic);
+		if(policy.getMinimum() > 0 || policy.getMaximum() < historySize) {
+			if(!topicsWithRestrictedHistories.get(topic).policyMatches(policy)) {
+				updateRestrictedHistory(topic, policy.getMinimum(), policy.getMaximum());
+			}
+		} else {
+			topicsWithRestrictedHistories.remove(topic);
 		}
 	}
 }
