@@ -403,11 +403,11 @@ public class TypedEventMonitorImpl implements TypedEventMonitor {
 	public void removeHistoryStorage(String topicFilter) {
 		TypedEventBusImpl.checkTopicFilterSyntax(topicFilter);
 		EventSelector selector = new EventSelector(topicFilter, null);
-		lock.readLock().lock();
+		lock.writeLock().lock();
 		try {
 			historyConfiguration.remove(selector);
 		} finally {
-			lock.readLock().unlock();
+			lock.writeLock().unlock();
 		}
 	}
 }
