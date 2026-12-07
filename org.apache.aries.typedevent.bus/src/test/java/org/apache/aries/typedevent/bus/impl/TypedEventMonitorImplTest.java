@@ -18,11 +18,19 @@
 package org.apache.aries.typedevent.bus.impl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
+import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.ReadWriteLock;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -141,6 +149,37 @@ public class TypedEventMonitorImplTest {
 
         monitorImpl.configureHistoryStorage("*", RangePolicy.unlimited());
         assertEquals(RangePolicy.unlimited(), monitorImpl.getConfiguredHistoryStorage("*"));
+    }
+
+    /**
+     * Removing a history configuration mutates shared state, so it must wait for
+     * readers to finish rather than running alongside them.
+     */
+    @Test
+    public void testRemoveHistoryStorageExcludesReaders() throws Exception {
+        monitorImpl.configureHistoryStorage(TOPIC, RangePolicy.exact(1));
+
+        Field field = TypedEventMonitorImpl.class.getDeclaredField("lock");
+        field.setAccessible(true);
+        ReadWriteLock lock = (ReadWriteLock) field.get(monitorImpl);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> removal;
+            lock.readLock().lock();
+            try {
+                removal = executor.submit(() -> monitorImpl.removeHistoryStorage(TOPIC));
+
+                assertThrows(TimeoutException.class, () -> removal.get(250, TimeUnit.MILLISECONDS));
+                assertNotNull(monitorImpl.getConfiguredHistoryStorage(TOPIC));
+            } finally {
+                lock.readLock().unlock();
+            }
+            removal.get(5, TimeUnit.SECONDS);
+        } finally {
+            executor.shutdownNow();
+        }
+        assertNull(monitorImpl.getConfiguredHistoryStorage(TOPIC));
     }
 
     @Test
