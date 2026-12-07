@@ -23,7 +23,7 @@ import org.osgi.service.typedevent.UnhandledEventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-class UnhandledEventTask extends EventTask {
+class UnhandledEventTask extends HandlerEventTask {
 	
 	private static final Logger _log = LoggerFactory.getLogger(UnhandledEventTask.class);
 	
@@ -36,6 +36,11 @@ class UnhandledEventTask extends EventTask {
         this.topic = topic;
         this.eventData = eventData;
         this.eventProcessor = eventProcessor;
+    }
+
+    @Override
+    Object handler() {
+        return eventProcessor;
     }
 
     @Override

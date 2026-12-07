@@ -22,7 +22,7 @@ import org.osgi.service.typedevent.TypedEventHandler;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-class TypedEventTask extends EventTask {
+class TypedEventTask extends HandlerEventTask {
 	
 	private static final Logger _log = LoggerFactory.getLogger(TypedEventTask.class);
 	
@@ -39,6 +39,11 @@ class TypedEventTask extends EventTask {
         this.targetEventClass = targetEventClass;
         this.eventData = eventData;
         this.eventProcessor = (TypedEventHandler<Object>) eventProcessor;
+    }
+
+    @Override
+    Object handler() {
+        return eventProcessor;
     }
 
     @Override
