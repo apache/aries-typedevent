@@ -1072,4 +1072,263 @@ public class TypedEventBusImplTest {
         }
     }
 
+    private static final String SENTINEL_TOPIC = "sentinel";
+
+    private Map<String, Object> topicProperties(long serviceId, String... topics) {
+        Map<String, Object> serviceProperties = new HashMap<>();
+        serviceProperties.put(TYPED_EVENT_TOPICS, topics);
+        serviceProperties.put(TYPED_EVENT_TYPE, TestEvent.class.getName());
+        serviceProperties.put(SERVICE_ID, serviceId);
+        return serviceProperties;
+    }
+
+    /**
+     * Events from one thread are delivered in order, so once the sentinel has been seen
+     * by handlerB every earlier event has been delivered to every other handler.
+     */
+    private void awaitDelivery() throws InterruptedException {
+        TestEvent event = new TestEvent();
+        event.message = "sentinel";
+        impl.deliver(SENTINEL_TOPIC, event);
+        assertTrue(semB.tryAcquire(5, TimeUnit.SECONDS));
+    }
+
+    private void send(String topic) {
+        TestEvent event = new TestEvent();
+        event.message = "boo";
+        impl.deliver(topic, event);
+    }
+
+    private void addSentinelHandler() {
+        impl.addTypedEventHandler(registeringBundle, handlerB, topicProperties(1000L, SENTINEL_TOPIC));
+    }
+
+    private void verifyTypedDeliveries(TypedEventHandler<Object> handler, String topic, int times) {
+        Mockito.verify(handler, Mockito.times(times)).notify(Mockito.eq(topic), Mockito.any());
+    }
+
+    /**
+     * Two single level wildcards with the same literal prefix must both be honoured
+     */
+    @Test
+    public void testSharedPrefixSingleLevelWildcardsOnOneTypedHandler() throws InterruptedException {
+        addSentinelHandler();
+        impl.addTypedEventHandler(registeringBundle, handlerA,
+                topicProperties(42L, "LIFECYCLE/model/+", "LIFECYCLE/model/+/service", "LIFECYCLE/model/+/service/resource"));
+
+        send("LIFECYCLE/model/before");
+        send("LIFECYCLE/model/before/service");
+        send("LIFECYCLE/model/before/service/resource");
+        send("LIFECYCLE/model/before/other");
+        awaitDelivery();
+
+        verifyTypedDeliveries(handlerA, "LIFECYCLE/model/before", 1);
+        verifyTypedDeliveries(handlerA, "LIFECYCLE/model/before/service", 1);
+        verifyTypedDeliveries(handlerA, "LIFECYCLE/model/before/service/resource", 1);
+        verifyTypedDeliveries(handlerA, "LIFECYCLE/model/before/other", 0);
+    }
+
+    @Test
+    public void testSharedPrefixMixedWildcardsOnOneTypedHandler() throws InterruptedException {
+        addSentinelHandler();
+        impl.addTypedEventHandler(registeringBundle, handlerA, topicProperties(42L, "x/+/y", "x/*"));
+
+        send("x/a/y");
+        send("x/a/z");
+        send("x/a/y/z");
+        send("w/a/y");
+        awaitDelivery();
+
+        // x/a/y matches both selectors but must be delivered once
+        verifyTypedDeliveries(handlerA, "x/a/y", 1);
+        verifyTypedDeliveries(handlerA, "x/a/z", 1);
+        verifyTypedDeliveries(handlerA, "x/a/y/z", 1);
+        verifyTypedDeliveries(handlerA, "w/a/y", 0);
+    }
+
+    /**
+     * Selectors under different prefixes, and exact topics, may overlap
+     */
+    @Test
+    public void testOverlappingSelectorsDeliverOncePerHandler() throws InterruptedException {
+        addSentinelHandler();
+        impl.addTypedEventHandler(registeringBundle, handlerA,
+                topicProperties(42L, "a/*", "a/b/+", "a/b/c", "*", "a/b/c"));
+
+        send("a/b/c");
+        send("a/b/d");
+        send("a/x");
+        awaitDelivery();
+
+        verifyTypedDeliveries(handlerA, "a/b/c", 1);
+        verifyTypedDeliveries(handlerA, "a/b/d", 1);
+        verifyTypedDeliveries(handlerA, "a/x", 1);
+    }
+
+    /**
+     * A handler matched by an exact topic and a wildcard is notified once, and
+     * deduplication of one handler does not affect another
+     */
+    @Test
+    public void testExactTopicAndWildcardDeliverOncePerHandler() throws InterruptedException {
+        addSentinelHandler();
+        impl.addTypedEventHandler(registeringBundle, handlerA, topicProperties(42L, "a/b", "a/+", "a/*"));
+        impl.addUntypedEventHandler(untypedHandlerA, topicProperties(43L, "a/b", "a/+"));
+        impl.addUntypedEventHandler(untypedHandlerB, topicProperties(44L, "a/b"));
+
+        send("a/b");
+        awaitDelivery();
+
+        verifyTypedDeliveries(handlerA, "a/b", 1);
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("a/b"), Mockito.any());
+        Mockito.verify(untypedHandlerB, Mockito.times(1)).notifyUntyped(Mockito.eq("a/b"), Mockito.any());
+    }
+
+    @Test
+    public void testSharedPrefixWildcardsOnOneUntypedHandler() throws InterruptedException {
+        addSentinelHandler();
+        impl.addUntypedEventHandler(untypedHandlerA,
+                topicProperties(42L, "a/+", "a/+/b", "c/+/d", "c/*"));
+
+        send("a/1");
+        send("a/1/b");
+        send("a/1/c");
+        send("c/1/d");
+        awaitDelivery();
+
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("a/1"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("a/1/b"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.never()).notifyUntyped(Mockito.eq("a/1/c"), Mockito.any());
+        // matches both c/+/d and c/*
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("c/1/d"), Mockito.any());
+    }
+
+    @Test
+    public void testSharedPrefixWildcardsOnOneUnhandledHandler() throws InterruptedException {
+        addSentinelHandler();
+        impl.addUnhandledEventHandler(unhandledHandler,
+                topicProperties(42L, "a/+", "a/+/b", "c/+/d", "c/*"));
+
+        send("a/1");
+        send("a/1/b");
+        send("a/1/c");
+        send("c/1/d");
+        awaitDelivery();
+
+        Mockito.verify(unhandledHandler, Mockito.times(1)).notifyUnhandled(Mockito.eq("a/1"), Mockito.any());
+        Mockito.verify(unhandledHandler, Mockito.times(1)).notifyUnhandled(Mockito.eq("a/1/b"), Mockito.any());
+        Mockito.verify(unhandledHandler, Mockito.never()).notifyUnhandled(Mockito.eq("a/1/c"), Mockito.any());
+        Mockito.verify(unhandledHandler, Mockito.times(1)).notifyUnhandled(Mockito.eq("c/1/d"), Mockito.any());
+    }
+
+    @Test
+    public void testUnhandledHandlerMatchedByExactTopicAndWildcardIsNotifiedOnce() throws InterruptedException {
+        addSentinelHandler();
+        impl.addUnhandledEventHandler(unhandledHandler, topicProperties(42L, "a/b", "a/*"));
+
+        send("a/b");
+        awaitDelivery();
+
+        Mockito.verify(unhandledHandler, Mockito.times(1)).notifyUnhandled(Mockito.eq("a/b"), Mockito.any());
+    }
+
+    @Test
+    public void testUnhandledHandlerMatchedThroughTwoPrefixesIsNotifiedOnce() throws InterruptedException {
+        addSentinelHandler();
+        impl.addUnhandledEventHandler(unhandledHandler, topicProperties(42L, "a/+", "+/b"));
+
+        send("a/b");
+        awaitDelivery();
+
+        Mockito.verify(unhandledHandler, Mockito.times(1)).notifyUnhandled(Mockito.eq("a/b"), Mockito.any());
+    }
+
+    @Test
+    public void testRemovingHandlerWithSharedPrefixWildcardsStopsDelivery() throws InterruptedException {
+        addSentinelHandler();
+        Map<String, Object> properties = topicProperties(42L, "a/+", "a/+/b", "a/*");
+        impl.addTypedEventHandler(registeringBundle, handlerA, properties);
+        impl.addUntypedEventHandler(untypedHandlerA, topicProperties(43L, "a/+", "a/+/b"));
+        impl.addUnhandledEventHandler(unhandledHandler, topicProperties(44L, "a/+", "a/+/b"));
+
+        impl.removeTypedEventHandler(handlerA, properties);
+        impl.removeUntypedEventHandler(untypedHandlerA, topicProperties(43L));
+        impl.removeUnhandledEventHandler(unhandledHandler, topicProperties(44L));
+
+        send("a/1");
+        send("a/1/b");
+        awaitDelivery();
+
+        Mockito.verifyNoInteractions(handlerA, untypedHandlerA, unhandledHandler);
+    }
+
+    @Test
+    public void testRemovingOneHandlerLeavesOtherWithSamePrefixes() throws InterruptedException {
+        addSentinelHandler();
+        Map<String, Object> propertiesA = topicProperties(42L, "a/+", "a/+/b");
+        impl.addTypedEventHandler(registeringBundle, handlerA, propertiesA);
+        impl.addUntypedEventHandler(untypedHandlerA, topicProperties(43L, "a/+", "a/+/b"));
+
+        impl.removeTypedEventHandler(handlerA, propertiesA);
+
+        send("a/1");
+        send("a/1/b");
+        awaitDelivery();
+
+        Mockito.verifyNoInteractions(handlerA);
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("a/1"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("a/1/b"), Mockito.any());
+    }
+
+    @Test
+    public void testUpdatingTopicsLeavesNoStaleDelivery() throws InterruptedException {
+        addSentinelHandler();
+        impl.addTypedEventHandler(registeringBundle, handlerA, topicProperties(42L, "a/+", "a/+/b", "c/+"));
+        impl.addUntypedEventHandler(untypedHandlerA, topicProperties(43L, "a/+", "a/+/b", "c/+"));
+        impl.addUnhandledEventHandler(unhandledHandler, topicProperties(44L, "a/+", "a/+/b", "c/+"));
+
+        impl.updatedTypedEventHandler(registeringBundle, topicProperties(42L, "a/+/b", "d/+"));
+        impl.updatedUntypedEventHandler(topicProperties(43L, "a/+/b", "d/+"));
+        impl.updatedUnhandledEventHandler(topicProperties(44L, "a/+/b", "d/+"));
+
+        send("a/1");
+        send("a/1/b");
+        send("c/1");
+        send("d/1");
+        awaitDelivery();
+
+        verifyTypedDeliveries(handlerA, "a/1", 0);
+        verifyTypedDeliveries(handlerA, "a/1/b", 1);
+        verifyTypedDeliveries(handlerA, "c/1", 0);
+        verifyTypedDeliveries(handlerA, "d/1", 1);
+
+        Mockito.verify(untypedHandlerA, Mockito.never()).notifyUntyped(Mockito.eq("a/1"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("a/1/b"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.never()).notifyUntyped(Mockito.eq("c/1"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("d/1"), Mockito.any());
+
+        // The unhandled handler only sees events that nobody handled: all of
+        // these are handled by the typed and untyped handlers except a/1 and c/1
+        Mockito.verify(unhandledHandler, Mockito.never()).notifyUnhandled(Mockito.eq("a/1"), Mockito.any());
+        Mockito.verify(unhandledHandler, Mockito.never()).notifyUnhandled(Mockito.eq("c/1"), Mockito.any());
+    }
+
+    @Test
+    public void testSharedPrefixWildcardsReplayHistory() throws InterruptedException {
+        addSentinelHandler();
+        send("a/1");
+        send("a/1/b");
+        send("a/1/c");
+        awaitDelivery();
+
+        Map<String, Object> properties = topicProperties(42L, "a/+", "a/+/b");
+        properties.put(TYPED_EVENT_HISTORY, 10);
+        impl.addTypedEventHandler(registeringBundle, handlerA, properties);
+
+        assertTrue(semA.tryAcquire(2, 5, TimeUnit.SECONDS));
+        verifyTypedDeliveries(handlerA, "a/1", 1);
+        verifyTypedDeliveries(handlerA, "a/1/b", 1);
+        verifyTypedDeliveries(handlerA, "a/1/c", 0);
+    }
+
 }
