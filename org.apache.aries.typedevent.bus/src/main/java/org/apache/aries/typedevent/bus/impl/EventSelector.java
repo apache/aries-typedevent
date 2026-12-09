@@ -20,7 +20,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.function.Predicate;
 
 import org.osgi.framework.Filter;
 import org.slf4j.Logger;
@@ -60,7 +59,13 @@ public class EventSelector implements Comparable<EventSelector> {
 	 */
 	private final String initial;
 	
-	private final Predicate<String> topicMatcher;
+	// A plain switch on the kind keeps the topic test monomorphic, so the JIT can inline it
+	private static final int ALL = 0;
+	private static final int EXACT = 1;
+	private static final int PREFIX = 2;
+	private static final int SEGMENTS = 3;
+
+	private final int kind;
 	
 	/**
 	 * Create an event selector
@@ -81,7 +86,7 @@ public class EventSelector implements Comparable<EventSelector> {
 			additionalSegments = Collections.emptyList();
 			isMultiLevelWildcard = false;
 			initial = "";
-			topicMatcher = s -> true;
+			kind = ALL;
 		} else {
 			// Do topic matching
 			if(topic.endsWith("*")) {
@@ -116,34 +121,43 @@ public class EventSelector implements Comparable<EventSelector> {
 					if(_log.isDebugEnabled()) {
 						_log.debug("No single level wildcards for topic {}. Prefix matching \"{}\" will be used", topic, initial);
 					}
-					topicMatcher = s -> s.startsWith(initial);
+					kind = PREFIX;
 				} else {
 					if(_log.isDebugEnabled()) {
 						_log.debug("No single level wildcards for topic {}. Exact matching will be used", topic);
 					}
-					topicMatcher = initial::equals;
+					kind = EXACT;
 				}
 			} else {
 				if(_log.isDebugEnabled()) {
 					_log.debug("Single level wildcards detected for topic {}. Prefix matching \"{}\" will be used", topic, initial);
 				}
-				topicMatcher = this::topicMatch;
+				kind = SEGMENTS;
 			}
 		}
 	}
 	
 	public boolean matches(String topic, EventConverter event) {
 		// Must match the topic, and the filter if set
-		return topicMatcher.test(topic) && (filter == null || event.applyFilter(filter));
+		return matchesTopic(topic) && (filter == null || event.applyFilter(filter));
 	}
 
 	public boolean matches(String topic, Map<String, Object> event) {
 		// Must match the topic, and the filter if set
-		return topicMatcher.test(topic) && (filter == null || filter.matches(event));
+		return matchesTopic(topic) && (filter == null || filter.matches(event));
 	}
 
 	public boolean matchesTopic(String topic) {
-		return topicMatcher.test(topic);
+		switch (kind) {
+			case ALL:
+				return true;
+			case EXACT:
+				return initial.equals(topic);
+			case PREFIX:
+				return topic.startsWith(initial);
+			default:
+				return topicMatch(topic);
+		}
 	}
 	
 	private boolean topicMatch(String topic) {
@@ -160,10 +174,6 @@ public class EventSelector implements Comparable<EventSelector> {
 					// Check the next segment
 					startIdx += segment.length();
 				} else {
-					if(_log.isDebugEnabled()) {
-						_log.debug("Topic {} does not match selector with initial {} and addtionals {}", 
-								topic, initial, additionalSegments);
-					}
 					// Doesn't match the segment
 					return false;
 				}
@@ -171,18 +181,10 @@ public class EventSelector implements Comparable<EventSelector> {
 			
 			if(startIdx == topic.length() ||
 					(isMultiLevelWildcard && topic.charAt(startIdx - 1) == '/')) {
-				if(_log.isDebugEnabled()) {
-					_log.debug("Topic {} matches selector with initial {} and addtionals {}", 
-							topic, initial, additionalSegments);
-				}
 				// We consumed the whole topic, or the remaining tokens were
 				// accepted by a multi-level wildcard, so this is a match.
 				return true;
 			}
-		}
-		if(_log.isDebugEnabled()) {
-			_log.debug("Topic {} does not match selector {} with initial {} and addtionals {}", 
-					topic, topicFilter, initial, additionalSegments);
 		}
 		return false;
 	}
