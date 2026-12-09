@@ -50,9 +50,13 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
             this.shared = shared;
         }
 
-        boolean matches(String topic, EventConverter event) {
+        /**
+         * Every selector of a bucket matches the same topics, so once the bucket is
+         * found only the event filters remain to be tested
+         */
+        boolean matchesFilter(EventConverter event) {
             for (int i = 0; i < selectors.length; i++) {
-                if (selectors[i].matches(topic, event)) {
+                if (selectors[i].matchesFilter(event)) {
                     return true;
                 }
             }
