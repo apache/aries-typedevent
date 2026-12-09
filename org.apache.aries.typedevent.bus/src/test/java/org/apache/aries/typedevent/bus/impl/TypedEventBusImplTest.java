@@ -1313,6 +1313,51 @@ public class TypedEventBusImplTest {
         Mockito.verify(unhandledHandler, Mockito.never()).notifyUnhandled(Mockito.eq("c/1"), Mockito.any());
     }
 
+    /**
+     * Handlers without an event filter that share a topic filter are notified by one
+     * task: a failing handler must not prevent the others in it from being notified
+     */
+    @Test
+    public void testFailingHandlerInBucketTaskDoesNotStopOtherHandlers() throws InterruptedException {
+        @SuppressWarnings("unchecked")
+        TypedEventHandler<Object> handlerC = Mockito.mock(TypedEventHandler.class);
+        Semaphore semC = new Semaphore(0);
+
+        // Every handler fails after counting, so the test holds whatever the order in the bucket
+        Mockito.doAnswer(i -> {
+            semA.release();
+            throw new IllegalStateException("handler A failed");
+        }).when(handlerA).notify(Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(i -> {
+            semC.release();
+            throw new StackOverflowError();
+        }).when(handlerC).notify(Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(i -> {
+            untypedSemA.release();
+            throw new IllegalStateException("untyped handler A failed");
+        }).when(untypedHandlerA).notifyUntyped(Mockito.anyString(), Mockito.any());
+        Mockito.doAnswer(i -> {
+            untypedSemB.release();
+            throw new IllegalStateException("untyped handler B failed");
+        }).when(untypedHandlerB).notifyUntyped(Mockito.anyString(), Mockito.any());
+
+        addSentinelHandler();
+        impl.addTypedEventHandler(registeringBundle, handlerA, topicProperties(42L, "a/+"));
+        impl.addTypedEventHandler(registeringBundle, handlerC, topicProperties(43L, "a/+"));
+        impl.addUntypedEventHandler(untypedHandlerA, topicProperties(44L, "a/+"));
+        impl.addUntypedEventHandler(untypedHandlerB, topicProperties(45L, "a/+"));
+
+        send("a/1");
+        send("a/2");
+        awaitDelivery();
+
+        // Both events reach every handler
+        assertTrue(semA.tryAcquire(2, 1, TimeUnit.SECONDS));
+        assertTrue(semC.tryAcquire(2, 1, TimeUnit.SECONDS));
+        assertTrue(untypedSemA.tryAcquire(2, 1, TimeUnit.SECONDS));
+        assertTrue(untypedSemB.tryAcquire(2, 1, TimeUnit.SECONDS));
+    }
+
     @Test
     public void testSharedPrefixWildcardsReplayHistory() throws InterruptedException {
         addSentinelHandler();
