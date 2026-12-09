@@ -76,9 +76,19 @@ With a second directory, `report.md` adds a table of every point measured in bot
 - **Two populations per scenario**: bins are measured first with handlers spread over the whole tree (concentration 0). Bins that this population cannot reach use a second population in which a share of the handlers (the lowest concentration from 5% to 90% that reaches `P50_75`) subscribes in one hot subtree. More than half the handlers matching one event requires more than half of them to subscribe there, so that population is only used where it is needed. `scenarios.csv` records which population each bin used.
 - **Cost model**: for each topic the harness records the number of matched handlers and the number of selectors the bus tests (the exact-topic selectors and the wildcard selectors stored under each prefix that the bus visits). `analyse_e1.py` fits time per event against both.
 
+## End-to-end delivery
+
+`DeliveryBenchmark` measures the cost of an event with its handlers notified, outside `E1Runner`. In `serial` mode the benchmark thread publishes the event and runs its queued batch, which gives the publisher and delivery work together. In `pipeline` mode a separate thread runs the batches, as the bus delivery thread does, and the publisher waits while 64 batches are queued, which gives the time per event of the slower thread. Run it with the JMH main class and the scenario parameters of a measured point:
+
+```
+java -cp target/benchmarks.jar org.openjdk.jmh.Main DeliveryBenchmark -f 2 -wi 2 -i 4 -w 1s -r 1s -prof gc \
+  -jvmArgsAppend -Dtypedevent.perf.data=target/e1-data \
+  -p scenario=H1000_W90_mix-base_pre-base_d4_f1_ef0_u0 -p bin=P25_50 -p concentrationPercent=90
+```
+
 ## Method notes
 
-- The benchmark lives in the bus package to call the package-private registration methods, as the bus unit tests do. The bus delivery thread is not started: a spinning drainer discards the queued batches, so that the measurement contains no delivery and no thread wake-up cost.
+- The benchmark lives in the bus package to call the package-private registration methods, as the bus unit tests do. The bus delivery thread is not started: in the matching benchmark a spinning drainer discards the queued batches, so that the measurement contains no delivery and no thread wake-up cost.
 - Each trial checks the delivered handler sets against the reference matcher for every topic it publishes before measuring, and fails if they differ.
 - Logging goes through Logback at WARN, so that the log level guards cost what they cost in production.
 - JVM settings: 2 GB fixed heap, pre-touched, default collector. The GC profiler reports bytes allocated per event.
