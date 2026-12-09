@@ -89,7 +89,7 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
      * Map access and mutation must be synchronized on {@link #lock}. Values from
      * the map should be copied as the contents are not thread safe.
      */
-    private final Map<String, HandlerBucket<TypedEventHandler<?>>> wildcardTopicsToTypedHandlers = new HashMap<>();
+    private final WildcardIndex<TypedEventHandler<?>> wildcardTopicsToTypedHandlers = new WildcardIndex<>();
 
     /**
      * Map access and mutation must be synchronized on {@link #lock}. Values from
@@ -107,7 +107,7 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
      * Map access and mutation must be synchronized on {@link #lock}. Values from
      * the map should be copied as the contents are not thread safe.
      */
-    private final Map<String, HandlerBucket<UntypedEventHandler>> wildcardTopicsToUntypedHandlers = new HashMap<>();
+    private final WildcardIndex<UntypedEventHandler> wildcardTopicsToUntypedHandlers = new WildcardIndex<>();
 
     /**
      * Map access and mutation must be synchronized on {@link #lock}. Values from
@@ -119,7 +119,7 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
      * Map access and mutation must be synchronized on {@link #lock}. Values from
      * the map should be copied as the contents are not thread safe.
      */
-    private final Map<String, HandlerBucket<UnhandledEventHandler>> wildcardTopicsToUnhandledHandlers = new HashMap<>();
+    private final WildcardIndex<UnhandledEventHandler> wildcardTopicsToUnhandledHandlers = new WildcardIndex<>();
 
     /**
      * Map access and mutation must be synchronized on {@link #lock}. Values from
@@ -270,7 +270,7 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
         		(l,i) -> new UntypedHistoryReplayTask(monitorImpl, handler, l, i));
     }
 
-    private <T> void doAddEventHandler(Map<String, HandlerBucket<T>> map, Map<String, HandlerBucket<T>> wildcardMap, 
+    private <T> void doAddEventHandler(Map<String, HandlerBucket<T>> map, WildcardIndex<T> wildcardMap, 
     		Map<Long, T> idMap, Map<Object, Integer> bucketCounts, T handler, String defaultTopic, Map<String, Object> properties,
     		BiFunction<List<EventSelector>, Integer, ? extends EventTask> historicalEvents) {
 
@@ -326,19 +326,15 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
             List<EventSelector> selectors = new ArrayList<>(topicList.size());
             
             for(String s : topicList) {
-            	Map<String, HandlerBucket<T>> mapToUse;
-            	String topicToUse;
             	EventSelector selector;
+            	HandlerBucket<T> bucket;
             	if(isWildcard(s)) {
-            		mapToUse = wildcardMap;
             		selector = new EventSelector(s, f);
-            		topicToUse = selector.getInitial();
+            		bucket = wildcardMap.bucket(selector);
             	} else {
-            		mapToUse = map;
-            		topicToUse = s;
             		selector = new EventSelector(null, f);
+            		bucket = map.computeIfAbsent(s, x1 -> new HandlerBucket<>());
             	}
-            	HandlerBucket<T> bucket = mapToUse.computeIfAbsent(topicToUse, x1 -> new HandlerBucket<>());
             	if(!bucket.containsKey(handler)) {
             		changeBucketCount(map, wildcardMap, bucketCounts, handler, 1);
             	}
@@ -399,7 +395,7 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
      * Snapshots record whether each handler is in more than one bucket, so all of
      * them are rebuilt when a handler crosses that line (registration is rare)
      */
-    private static <T> void changeBucketCount(Map<String, HandlerBucket<T>> map, Map<String, HandlerBucket<T>> wildcardMap,
+    private static <T> void changeBucketCount(Map<String, HandlerBucket<T>> map, WildcardIndex<T> wildcardMap,
     		Map<Object, Integer> bucketCounts, T handler, int delta) {
     	int before = bucketCounts.getOrDefault(handler, 0);
     	int after = before + delta;
@@ -410,11 +406,11 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
     	}
     	if((before > 1) != (after > 1)) {
     		map.values().forEach(HandlerBucket::invalidate);
-    		wildcardMap.values().forEach(HandlerBucket::invalidate);
+    		wildcardMap.forEachBucket(HandlerBucket::invalidate);
     	}
     }
 
-    private <T> void doRemoveEventHandler(Map<String, HandlerBucket<T>> map, Map<String, HandlerBucket<T>> wildcardMap, Map<Long, T> idMap, 
+    private <T> void doRemoveEventHandler(Map<String, HandlerBucket<T>> map, WildcardIndex<T> wildcardMap, Map<Long, T> idMap, 
             Map<Object, Integer> bucketCounts, T handler, Long serviceId) {
     	List<String> loggable;
         synchronized (lock) {
@@ -422,23 +418,17 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
             idMap.remove(serviceId);
             if (consumed != null) {
                 consumed.forEach(s -> {
-                	Map<String, HandlerBucket<T>> handlers;
-                	String key;
-                	if(isWildcard(s)) {
-                		handlers = wildcardMap;
-                		key = new EventSelector(s, null).getInitial();
-                	} else {
-                		handlers = map;
-                		key = s;
-                	}
-                	HandlerBucket<T> subMap = handlers.get(key);
+                	EventSelector selector = isWildcard(s) ? new EventSelector(s, null) : null;
+                	HandlerBucket<T> subMap = selector == null ? map.get(s) : wildcardMap.existing(selector);
                     if (subMap != null) {
                     	if(subMap.remove(handler) != null) {
                     		changeBucketCount(map, wildcardMap, bucketCounts, handler, -1);
                     	}
                     	subMap.invalidate();
-                        if (subMap.isEmpty()) {
-                            handlers.remove(key);
+                        if (selector != null) {
+                        	wildcardMap.removeIfEmpty(selector);
+                        } else if (subMap.isEmpty()) {
+                            map.remove(s);
                         }
                     }
                 });
@@ -470,7 +460,7 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
         doUpdatedEventHandler(topicsToUntypedHandlers, wildcardTopicsToUntypedHandlers, knownUntypedHandlers, untypedBucketCounts, null, properties);
     }
 
-    private <T> void doUpdatedEventHandler(Map<String, HandlerBucket<T>> map, Map<String, HandlerBucket<T>> wildcardMap, Map<Long,T> idToHandler,
+    private <T> void doUpdatedEventHandler(Map<String, HandlerBucket<T>> map, WildcardIndex<T> wildcardMap, Map<Long,T> idToHandler,
             Map<Object, Integer> bucketCounts, String defaultTopic,
             Map<String, Object> properties) {
         Long serviceId = getServiceId(properties);
@@ -583,11 +573,16 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
         	Seen untypedSeen = new Seen();
         	addTypedTasks(deliveryTasks, typedSeen, topicsToTypedHandlers.get(topic), topic, convertibleEventData);
         	addUntypedTasks(deliveryTasks, untypedSeen, topicsToUntypedHandlers.get(topic), topic, convertibleEventData);
+        	int tokens = EventSelector.tokens(topic);
+        	Map<String, HandlerBucket<TypedEventHandler<?>>> typedFixed = wildcardTopicsToTypedHandlers.forLength(tokens);
+        	Map<String, HandlerBucket<UntypedEventHandler>> untypedFixed = wildcardTopicsToUntypedHandlers.forLength(tokens);
         	String prefix = topic;
         	do {
         		prefix = parentPrefix(prefix);
-        		addTypedTasks(deliveryTasks, typedSeen, wildcardTopicsToTypedHandlers.get(prefix), topic, convertibleEventData);
-        		addUntypedTasks(deliveryTasks, untypedSeen, wildcardTopicsToUntypedHandlers.get(prefix), topic, convertibleEventData);
+        		addTypedTasks(deliveryTasks, typedSeen, wildcardTopicsToTypedHandlers.multiLevel(prefix), topic, convertibleEventData);
+        		addTypedTasks(deliveryTasks, typedSeen, typedFixed.get(prefix), topic, convertibleEventData);
+        		addUntypedTasks(deliveryTasks, untypedSeen, wildcardTopicsToUntypedHandlers.multiLevel(prefix), topic, convertibleEventData);
+        		addUntypedTasks(deliveryTasks, untypedSeen, untypedFixed.get(prefix), topic, convertibleEventData);
         	} while (prefix.length() > 0);
             
             if (deliveryTasks.isEmpty()) {
@@ -596,10 +591,12 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
 				}
                 Seen unhandledSeen = new Seen();
                 addUnhandledTasks(deliveryTasks, unhandledSeen, topicsToUnhandledHandlers.get(topic), topic, convertibleEventData);
+                Map<String, HandlerBucket<UnhandledEventHandler>> unhandledFixed = wildcardTopicsToUnhandledHandlers.forLength(tokens);
                 prefix = topic;
                 do {
                 	prefix = parentPrefix(prefix);
-                	addUnhandledTasks(deliveryTasks, unhandledSeen, wildcardTopicsToUnhandledHandlers.get(prefix), topic, convertibleEventData);
+                	addUnhandledTasks(deliveryTasks, unhandledSeen, wildcardTopicsToUnhandledHandlers.multiLevel(prefix), topic, convertibleEventData);
+                	addUnhandledTasks(deliveryTasks, unhandledSeen, unhandledFixed.get(prefix), topic, convertibleEventData);
                 } while (prefix.length() > 0);
             }
             // This occurs inside the lock to ensure history replay doesn't miss events

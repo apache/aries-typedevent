@@ -66,6 +66,9 @@ public class EventSelector implements Comparable<EventSelector> {
 	private static final int SEGMENTS = 3;
 
 	private final int kind;
+
+	/** See {@link #fixedTokenCount()} */
+	private final int fixedTokenCount;
 	
 	/**
 	 * Create an event selector
@@ -75,6 +78,7 @@ public class EventSelector implements Comparable<EventSelector> {
 	 */
 	public EventSelector(String topic, Filter filter) {
 		this.topicFilter = topic;
+		this.fixedTokenCount = topic == null || topic.endsWith("*") ? -1 : tokens(topic);
 		if(_log.isDebugEnabled()) {
 			_log.debug("Generating selector for topic {} with filter {}", topic, filter);
 		}
@@ -190,6 +194,14 @@ public class EventSelector implements Comparable<EventSelector> {
 	}
 
 	/**
+	 * @return the number of tokens of every topic this selector can match, or -1
+	 *         if it ends with a multi-level wildcard or does no topic matching
+	 */
+	public int fixedTokenCount() {
+		return fixedTokenCount;
+	}
+
+	/**
 	 * Get the initial prefix before the first wildcard
 	 * @return
 	 */
@@ -272,6 +284,16 @@ public class EventSelector implements Comparable<EventSelector> {
 		return compare;
 	}
 	
+	static int tokens(String topic) {
+		int count = 1;
+		for(int i = 0; i < topic.length(); i++) {
+			if(topic.charAt(i) == '/') {
+				count++;
+			}
+		}
+		return count;
+	}
+
 	private int tokenCount(String s) {
 		int count;
 		if("/".equals(s)) {
