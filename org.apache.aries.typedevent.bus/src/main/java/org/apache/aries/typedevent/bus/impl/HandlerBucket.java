@@ -40,11 +40,14 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
         final T handler;
         final TypeData typeData;
         final EventSelector[] selectors;
+        /** True if another bucket also holds this handler, so it may match twice */
+        final boolean shared;
 
-        Entry(T handler, TypeData typeData, EventSelector[] selectors) {
+        Entry(T handler, TypeData typeData, EventSelector[] selectors, boolean shared) {
             this.handler = handler;
             this.typeData = typeData;
             this.selectors = selectors;
+            this.shared = shared;
         }
 
         boolean matches(String topic, EventConverter event) {
@@ -68,17 +71,19 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
 
     /**
      * @param typeData the type data of a handler, or null if it has none
+     * @param bucketCounts the number of buckets that hold each handler
      * @return the handlers of the bucket
      */
     @SuppressWarnings("unchecked")
-    Entry<T>[] entries(Function<T, TypeData> typeData) {
+    Entry<T>[] entries(Function<T, TypeData> typeData, Map<Object, Integer> bucketCounts) {
         Entry<T>[] result = snapshot;
         if (result == null) {
             result = new Entry[size()];
             int i = 0;
             for (Map.Entry<T, List<EventSelector>> e : entrySet()) {
                 result[i++] = new Entry<>(e.getKey(), typeData.apply(e.getKey()),
-                        e.getValue().toArray(new EventSelector[0]));
+                        e.getValue().toArray(new EventSelector[0]),
+                        bucketCounts.getOrDefault(e.getKey(), 0) > 1);
             }
             snapshot = result;
         }
