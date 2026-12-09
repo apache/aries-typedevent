@@ -604,7 +604,13 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
     	if(bucket == null) {
     		return;
     	}
-    	for(HandlerBucket.Entry<TypedEventHandler<?>> e : bucket.entries(typedHandlersToTargetClasses::get, typedBucketCounts)) {
+    	HandlerBucket.Entry<TypedEventHandler<?>>[] entries = bucket.entries(typedHandlersToTargetClasses::get, typedBucketCounts);
+    	if(bucket.notifiesAll()) {
+    		// One task for the bucket in place of one per handler
+    		tasks.add(new BucketEventTask.Typed(topic, convertibleEventData, entries));
+    		return;
+    	}
+    	for(HandlerBucket.Entry<TypedEventHandler<?>> e : entries) {
     		if(e.matchesFilter(convertibleEventData) && seen.firstTime(e)) {
     			tasks.add(new TypedEventTask(topic, convertibleEventData, e.handler, e.typeData));
     		}
@@ -616,7 +622,13 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
     	if(bucket == null) {
     		return;
     	}
-    	for(HandlerBucket.Entry<UntypedEventHandler> e : bucket.entries(h -> null, untypedBucketCounts)) {
+    	HandlerBucket.Entry<UntypedEventHandler>[] entries = bucket.entries(h -> null, untypedBucketCounts);
+    	if(bucket.notifiesAll()) {
+    		// One task for the bucket in place of one per handler
+    		tasks.add(new BucketEventTask.Untyped(topic, convertibleEventData, entries));
+    		return;
+    	}
+    	for(HandlerBucket.Entry<UntypedEventHandler> e : entries) {
     		if(e.matchesFilter(convertibleEventData) && seen.firstTime(e)) {
     			tasks.add(new UntypedEventTask(topic, convertibleEventData, e.handler));
     		}
@@ -628,7 +640,13 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
     	if(bucket == null) {
     		return;
     	}
-    	for(HandlerBucket.Entry<UnhandledEventHandler> e : bucket.entries(h -> null, unhandledBucketCounts)) {
+    	HandlerBucket.Entry<UnhandledEventHandler>[] entries = bucket.entries(h -> null, unhandledBucketCounts);
+    	if(bucket.notifiesAll()) {
+    		// One task for the bucket in place of one per handler
+    		tasks.add(new BucketEventTask.Unhandled(topic, convertibleEventData, entries));
+    		return;
+    	}
+    	for(HandlerBucket.Entry<UnhandledEventHandler> e : entries) {
     		if(e.matchesFilter(convertibleEventData) && seen.firstTime(e)) {
     			tasks.add(new UnhandledEventTask(topic, convertibleEventData, e.handler));
     		}

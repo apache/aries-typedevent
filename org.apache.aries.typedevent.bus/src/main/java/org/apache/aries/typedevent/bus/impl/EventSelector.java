@@ -147,6 +147,10 @@ public class EventSelector implements Comparable<EventSelector> {
 		return matchesTopic(topic) && (filter == null || filter.matches(event));
 	}
 
+	public boolean hasFilter() {
+		return filter != null;
+	}
+
 	public boolean matchesFilter(EventConverter event) {
 		return filter == null || event.applyFilter(filter);
 	}

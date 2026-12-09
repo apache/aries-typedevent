@@ -42,12 +42,19 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
         final EventSelector[] selectors;
         /** True if another bucket also holds this handler, so it may match twice */
         final boolean shared;
+        /** True if a selector has no event filter, so every event of the bucket matches */
+        final boolean unconditional;
 
         Entry(T handler, TypeData typeData, EventSelector[] selectors, boolean shared) {
             this.handler = handler;
             this.typeData = typeData;
             this.selectors = selectors;
             this.shared = shared;
+            boolean any = false;
+            for (EventSelector selector : selectors) {
+                any |= !selector.hasFilter();
+            }
+            this.unconditional = any;
         }
 
         /**
@@ -55,6 +62,9 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
          * found only the event filters remain to be tested
          */
         boolean matchesFilter(EventConverter event) {
+            if (unconditional) {
+                return true;
+            }
             for (int i = 0; i < selectors.length; i++) {
                 if (selectors[i].matchesFilter(event)) {
                     return true;
@@ -65,6 +75,20 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
     }
 
     private transient Entry<T>[] snapshot;
+
+    /** See {@link #notifiesAll()} */
+    private transient boolean notifiesAll;
+
+    /**
+     * Only valid after {@link #entries(Function, Map)}
+     *
+     * @return true if every event that reaches the bucket goes to all of its
+     *         handlers, and none of them can also be reached through another
+     *         bucket, so one task can notify them all
+     */
+    boolean notifiesAll() {
+        return notifiesAll;
+    }
 
     /**
      * Discard the snapshot after the handlers or their selectors changed
@@ -89,6 +113,11 @@ final class HandlerBucket<T> extends HashMap<T, List<EventSelector>> {
                         e.getValue().toArray(new EventSelector[0]),
                         bucketCounts.getOrDefault(e.getKey(), 0) > 1);
             }
+            boolean all = result.length > 1;
+            for (Entry<T> entry : result) {
+                all &= entry.unconditional && !entry.shared;
+            }
+            notifiesAll = all;
             snapshot = result;
         }
         return result;
