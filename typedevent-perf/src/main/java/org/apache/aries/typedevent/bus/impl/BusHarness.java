@@ -54,6 +54,8 @@ public final class BusHarness implements AutoCloseable {
     private final List<CountingHandler> handlers;
     private final CountingUnhandledHandler unhandled;
     private Thread drainer;
+    // Written by the delivery thread only
+    private final java.util.concurrent.atomic.AtomicLong delivered = new java.util.concurrent.atomic.AtomicLong();
 
     public BusHarness(final Population population) {
         // The production default, which also records history on the delivery thread
@@ -169,6 +171,48 @@ public final class BusHarness implements AutoCloseable {
         }, "typedevent-perf queue drainer");
         drainer.setDaemon(true);
         drainer.start();
+    }
+
+    /**
+     * Delivers an event and runs its queued batch on the calling thread, so that one
+     * operation costs the work of both the publisher and the delivery thread
+     *
+     * @param topic the event topic
+     * @param event the event
+     */
+    public void deliverAndNotify(final String topic, final Object event) {
+        bus.deliver(topic, event);
+        final EventTask task = queue.poll();
+        if (task != null) {
+            task.notifyListener();
+        }
+    }
+
+    /**
+     * Starts a thread that runs the queued batches, as the bus delivery thread does,
+     * and counts them
+     */
+    public void startDelivering() {
+        drainer = new Thread(() -> {
+            while (!Thread.currentThread().isInterrupted()) {
+                final EventTask task = queue.poll();
+                if (task == null) {
+                    Thread.onSpinWait();
+                } else {
+                    task.notifyListener();
+                    delivered.lazySet(delivered.get() + 1);
+                }
+            }
+        }, "typedevent-perf delivery");
+        drainer.setDaemon(true);
+        drainer.start();
+    }
+
+    /**
+     * @return the number of batches run by the delivery thread
+     */
+    public long delivered() {
+        return delivered.get();
     }
 
     @Override
