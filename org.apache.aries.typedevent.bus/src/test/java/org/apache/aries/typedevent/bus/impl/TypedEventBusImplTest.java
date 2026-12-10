@@ -1358,6 +1358,38 @@ public class TypedEventBusImplTest {
         assertTrue(untypedSemB.tryAcquire(2, 1, TimeUnit.SECONDS));
     }
 
+    /**
+     * History replay for an exact topic must only replay events on that topic
+     */
+    @Test
+    public void testExactTopicsReplayOnlyTheirOwnHistory() throws InterruptedException {
+        addSentinelHandler();
+        send("a/1");
+        send("a/2");
+        send("a/1");
+        send("b/1");
+        send("c/1");
+        awaitDelivery();
+
+        Map<String, Object> typedProperties = topicProperties(42L, "a/1");
+        typedProperties.put(TYPED_EVENT_HISTORY, 10);
+        impl.addTypedEventHandler(registeringBundle, handlerA, typedProperties);
+
+        Map<String, Object> untypedProperties = topicProperties(43L, "a/1", "b/+");
+        untypedProperties.put(TYPED_EVENT_HISTORY, 10);
+        impl.addUntypedEventHandler(untypedHandlerA, untypedProperties);
+
+        // The replays are queued before this event, so they are complete when it arrives
+        awaitDelivery();
+
+        verifyTypedDeliveries(handlerA, "a/1", 2);
+        Mockito.verify(handlerA, Mockito.times(2)).notify(Mockito.anyString(), Mockito.any());
+
+        Mockito.verify(untypedHandlerA, Mockito.times(2)).notifyUntyped(Mockito.eq("a/1"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.times(1)).notifyUntyped(Mockito.eq("b/1"), Mockito.any());
+        Mockito.verify(untypedHandlerA, Mockito.times(3)).notifyUntyped(Mockito.anyString(), Mockito.any());
+    }
+
     @Test
     public void testSharedPrefixWildcardsReplayHistory() throws InterruptedException {
         addSentinelHandler();
