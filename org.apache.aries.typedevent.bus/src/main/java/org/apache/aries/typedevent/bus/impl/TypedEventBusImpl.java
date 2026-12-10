@@ -340,7 +340,9 @@ public class TypedEventBusImpl implements TypedEventBus, AriesTypedEvents {
             	}
             	bucket.computeIfAbsent(handler, x1 -> new ArrayList<>(1)).add(selector);
             	bucket.invalidate();
-            	selectors.add(selector);
+            	// The bucket key gives an exact selector its topic for delivery, but history replay
+            	// matches events against the selectors alone, so it needs the topic in the selector
+            	selectors.add(isWildcard(s) ? selector : new EventSelector(s, f));
             }
             if(history > 0) {
             	queue.add(historicalEvents.apply(selectors, history));
